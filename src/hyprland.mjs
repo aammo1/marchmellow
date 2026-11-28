@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,7 +80,23 @@ function findDesktopEntry(query, home = os.homedir()) {
   return partial;
 }
 
-export function createHyprlandTools({ exec = runBin, allowShell = () => true, findDesktop = findDesktopEntry } = {}) {
+function spawnDetached(cmd) {
+  return new Promise((resolve) => {
+    try {
+      const child = spawn('bash', ['-lc', cmd], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.once('error', (err) => resolve({ ok: false, error: err.message }));
+      child.unref();
+      resolve({ ok: true, launched: cmd, pid: child.pid });
+    } catch (err) {
+      resolve({ ok: false, error: err.message });
+    }
+  });
+}
+
+export function createHyprlandTools({ exec = runBin, launch = spawnDetached, allowShell = () => true, findDesktop = findDesktopEntry } = {}) {
   async function hasBin(bin) {
     const r = await exec('bash', ['-lc', `command -v ${JSON.stringify(bin)} >/dev/null 2>&1`]);
     return r.ok;
@@ -148,7 +164,7 @@ export function createHyprlandTools({ exec = runBin, allowShell = () => true, fi
       // 1. URLs and filesystem paths
       if (/^https?:\/\//i.test(t) || t.startsWith('/') || t.startsWith('~')) {
         const expanded = t.startsWith('~') ? path.join(os.homedir(), t.slice(1)) : t;
-        return exec('hyprctl', ['dispatch', 'exec', `xdg-open ${JSON.stringify(expanded)}`]);
+        return launch(`xdg-open ${JSON.stringify(expanded)}`);
       }
       // Clean casual suffixes like "concat app" or "flea apps"
       const cleaned = t.replace(/\s+apps?$/i, '').trim();
@@ -156,28 +172,24 @@ export function createHyprlandTools({ exec = runBin, allowShell = () => true, fi
       // 2. Direct binary (exact or lowercase, including ~/.local/bin)
       const binName = cleaned.split(/\s+/)[0];
       if (await hasBin(binName)) {
-        const res = await exec('hyprctl', ['dispatch', 'exec', cleaned]);
-        return res.ok ? { ok: true, launched: cleaned } : res;
+        return launch(cleaned);
       }
       const lowerBin = binName.toLowerCase();
       if (lowerBin !== binName && (await hasBin(lowerBin))) {
-        const cmd = cleaned.replace(binName, lowerBin);
-        const res = await exec('hyprctl', ['dispatch', 'exec', cmd]);
-        return res.ok ? { ok: true, launched: cmd } : res;
+        return launch(cleaned.replace(binName, lowerBin));
       }
       // 3. Common aliases (Chrome, Files, Terminal, VS Code, etc.)
       for (const candidate of APP_ALIASES[lower] ?? []) {
         if (await hasBin(candidate)) {
-          const res = await exec('hyprctl', ['dispatch', 'exec', candidate]);
-          return res.ok ? { ok: true, launched: candidate } : res;
+          return launch(candidate);
         }
       }
       // 4. Installed .desktop application lookup (use its real Exec= command directly)
       const entry = findDesktop(cleaned);
       if (entry) {
         const cmd = entry.execCmd || `gtk-launch ${entry.id}`;
-        const res = await exec('hyprctl', ['dispatch', 'exec', cmd]);
-        return res.ok ? { ok: true, launched: cmd, desktop: entry.id } : res;
+        const res = await launch(cmd);
+        return res.ok ? { ...res, desktop: entry.id } : res;
       }
       return { ok: false, error: `Could not find app or command "${t}" on this system.` };
     },
