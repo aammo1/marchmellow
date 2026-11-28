@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Marchmellow</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #171a23;
+      --border: #262b38;
+      --text: #e8ecf5;
+      --muted: #8b94a8;
+      --accent: #f4b860;
+      --ok: #4ade80;
+      --err: #f87171;
+      --live: #60a5fa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+    .orb { width: 11px; height: 11px; border-radius: 50%; background: var(--muted); transition: 0.2s; }
+    .orb.listening { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .orb.speaking { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+    .orb.thinking, .orb.connecting { background: var(--live); box-shadow: 0 0 10px var(--live); }
+    .pills { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .pill {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+    }
+    .pill.ok { border-color: rgba(74,222,128,.4); color: var(--ok); }
+    .controls { display: flex; gap: 6px; }
+    button {
+      background: #232838; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+    button.danger { border-color: rgba(248,113,113,.5); color: var(--err); }
+    nav {
+      display: flex; gap: 4px; padding: 6px 14px; border-bottom: 1px solid var(--border);
+      background: #12151e; overflow-x: auto;
+    }
+    nav button { background: transparent; border-color: transparent; color: var(--muted); padding: 5px 9px; white-space: nowrap; }
+    nav button.active { background: var(--card); color: var(--text); border-color: var(--border); }
+    main { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .panel { display: none; flex-direction: column; gap: 10px; flex: 1; }
+    .panel.active { display: flex; }
+    .feed { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+    .msg {
+      padding: 8px 11px; border-radius: 10px; font-size: 13px; line-height: 1.45;
+      background: var(--card); border: 1px solid var(--border); max-width: 92%;
+    }
+    .msg.user { align-self: flex-end; background: #1e2638; border-color: #2f3b57; }
+    .msg.tool { font-family: monospace; font-size: 11px; color: var(--muted); padding: 5px 9px; }
+    .msg.error { border-color: var(--err); color: var(--err); }
+    .row { display: flex; gap: 6px; }
+    input, select, textarea {
+      flex: 1; background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 9px; font-size: 13px; outline: none; font-family: inherit;
+    }
+    input:focus, textarea:focus { border-color: var(--accent); }
+    .item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 11px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+      font-size: 13px;
+    }
+    .item.done span { text-decoration: line-through; color: var(--muted); }
+    .meta { font-size: 11px; color: var(--muted); }
+    label { font-size: 11px; color: var(--muted); display: block; margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div id="orb" class="orb"></div>
+      <span>Marchmellow</span>
+      <span id="stateLabel" class="meta">closed</span>
+    </div>
+    <div class="pills">
+      <span id="browserPill" class="pill" title="Reconnect BrowserOS Neo">BrowserOS: offline</span>
+      <span id="hyprusePill" class="pill" title="Reconnect Hypruse">Hypruse: offline</span>
+      <span id="brainPill" class="pill">Brain: unset</span>
+    </div>
+    <div class="controls">
+      <button id="muteBtn">Mute</button>
+      <button id="liveBtn" class="primary">Start Live</button>
+    </div>
+  </header>
+
+  <nav>
+    <button class="active" data-tab="live">Live</button>
+    <button data-tab="memories">Memories</button>
+    <button data-tab="tasks">Tasks</button>
+    <button data-tab="brain">Second Brain</button>
+    <button data-tab="skills">Skills</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+
+  <main>
+    <section id="tab-live" class="panel active">
+      <div id="feed" class="feed"></div>
+      <form id="textForm" class="row">
+        <input id="textInput" placeholder="Type a message or command..." autocomplete="off" />
+        <button type="submit" class="primary">Send</button>
+      </form>
+    </section>
+
+    <section id="tab-memories" class="panel">
+      <div id="memPath" class="meta"></div>
+      <form id="memForm" class="row">
+        <input id="memInput" placeholder="Add a fact (auto-extraction is also active)..." />
+        <select id="memCat" style="flex:0 0 110px">
+          <option value="fact">fact</option>
+          <option value="preference">preference</option>
+          <option value="project">project</option>
+          <option value="workflow">workflow</option>
+        </select>
+        <button type="submit" class="primary">Save</button>
+      </form>
+      <div id="memList" class="feed"></div>
+    </section>
+
+    <section id="tab-tasks" class="panel">
+      <form id="taskForm" class="row">
+        <input id="taskInput" placeholder="Task or reminder..." />
+        <input id="taskDue" placeholder="due (e.g. in 20m)" style="flex:0 0 110px" />
+        <input id="taskRepeat" placeholder="repeat (daily)" style="flex:0 0 95px" />
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div id="taskList" class="feed"></div>
+    </section>
+
+    <section id="tab-brain" class="panel">
+      <div class="row">
+        <input id="brainPathInput" placeholder="~/tal7a marchmelowOS" />
+        <button id="brainInitBtn" class="primary">Create / Connect</button>
+      </div>
+      <form id="brainSearchForm" class="row">
+        <input id="brainQuery" placeholder="Search _context, _raw, _research, projects..." />
+        <button type="submit">Search</button>
+      </form>
+      <div id="brainResults" class="feed"></div>
+    </section>
+
+    <section id="tab-skills" class="panel">
+      <form id="skillForm" style="display:flex;flex-direction:column;gap:6px">
+        <div class="row">
+          <input id="skillName" placeholder="Skill name (e.g. deploy-app)" />
+          <input id="skillDesc" placeholder="One-line description" />
+        </div>
+        <textarea id="skillSteps" rows="3" placeholder="Step-by-step instructions..."></textarea>
+        <button type="submit" class="primary" style="align-self:flex-start">Save Skill</button>
+      </form>
+      <div id="skillList" class="feed"></div>
+    </section>
+
+    <section id="tab-settings" class="panel">
+      <div><label>Gemini API Key</label><input id="setKey" type="password" placeholder="AIza..." /></div>
+      <div><label>BrowserOS Neo MCP URL</label><input id="setBrowserUrl" placeholder="http://127.0.0.1:9100/mcp" /></div>
+      <div><label>Hypruse Binary</label><input id="setHypruseBin" placeholder="hypruse" /></div>
+      <div><label>Voice Name (Aoede, Puck, Charon, Kore, Fenrir)</label><input id="setVoice" placeholder="Aoede" /></div>
+      <div class="row"><button id="saveSettingsBtn" class="primary">Save Settings</button></div>
+      <div id="settingsMsg" class="meta"></div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let state = { liveState: 'closed', muted: false };
+    let streamingEl = null;
+
+    document.querySelectorAll('nav button').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('nav button').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        $('tab-' + btn.dataset.tab).classList.add('active');
+      };
+    });
+
+    const api = (url, method = 'GET', body) =>
+      fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+
+    function addFeed(cls, text) {
+      const d = document.createElement('div');
+      d.className = 'msg ' + cls;
+      d.textContent = text;
+      $('feed').appendChild(d);
+      $('feed').scrollTop = $('feed').scrollHeight;
+      return d;
+    }
+
+    function renderSnapshot(s) {
+      state = s;
+      $('orb').className = 'orb ' + s.liveState;
+      $('stateLabel').textContent = s.liveState;
+      $('liveBtn').textContent = s.liveState === 'closed' ? 'Start Live' : 'Stop Live';
+      $('liveBtn').className = s.liveState === 'closed' ? 'primary' : 'danger';
+      $('muteBtn').textContent = s.muted ? 'Unmute' : 'Mute';
+
+      const b = s.browser || {};
+      $('browserPill').textContent = b.connected ? `BrowserOS: ${b.toolCount}` : 'BrowserOS: offline';
+      $('browserPill').className = 'pill ' + (b.connected ? 'ok' : '');
+
+      const h = s.hypruse || {};
+      $('hyprusePill').textContent = h.connected ? `Hypruse: ${h.toolCount}` : 'Hypruse: offline';
+      $('hyprusePill').className = 'pill ' + (h.connected ? 'ok' : '');
+
+      const sb = s.secondBrain || {};
+      $('brainPill').textContent = sb.configured ? 'Brain: active' : 'Brain: unset';
+      $('brainPill').className = 'pill ' + (sb.configured ? 'ok' : '');
+      if (sb.root && !$('brainPathInput').value) $('brainPathInput').value = sb.root;
+      if (s.browserosMcpUrl && !$('setBrowserUrl').value) $('setBrowserUrl').value = s.browserosMcpUrl;
+      if (s.hypruseBin && !$('setHypruseBin').value) $('setHypruseBin').value = s.hypruseBin;
+      if (s.voiceName && !$('setVoice').value) $('setVoice').value = s.voiceName;
+      if (s.memoryFile) $('memPath').textContent = 'Store: ' + s.memoryFile;
+
+      $('memList').innerHTML = '';
+      for (const m of s.facts || []) {
+        const el = document.createElement('div');
+        el.className = 'item';
+        el.innerHTML = `<div><div>${m.text}</div><div class="meta">${m.category} · ${m.source || 'manual'} · ${m.id}</div></div>`;
+        const del = document.createElement('button');
+        del.textContent = '×';
+        del.onclick = () => api('/api/memories/' + encodeURIComponent(m.id), 'DELETE');
+        el.appendChild(del);
+        $('memList').appendChild(el);
+      }
+
+      $('taskList').innerHTML = '';
+      for (const t of s.commitments || []) {
+        const el = document.createElement('div');
+        el.className = 'item ' + (t.status === 'done' ? 'done' : '');
+        const dueStr = t.due ? ' · due ' + new Date(t.due).toLocaleString() : '';
+        const repStr = t.repeat ? ' · ' + t.repeat : '';
+        el.innerHTML = `<div><span>${t.text}</span><div class="meta">${t.kind}/${t.status}${dueStr}${repStr}</div></div>`;
+        const btns = document.createElement('div');
+        btns.className = 'row';
+        if (t.status === 'open') {
+          const done = document.createElement('button');
+          done.textContent = 'Done';
+          done.onclick = () => api('/api/commitments/' + encodeURIComponent(t.id) + '/complete', 'POST');
+          btns.appendChild(done);
+        }
+        const del = document.createElement('button');
+        del.textContent = '×';
+        del.onclick = () => api('/api/commitments/' + encodeURIComponent(t.id), 'DELETE');
+        btns.appendChild(del);
+        el.appendChild(btns);
+        $('taskList').appendChild(el);
+      }
+
+      $('skillList').innerHTML = '';
+      for (const sk of s.skills || []) {
+        const el = document.createElement('div');
+        el.className = 'item';
+        el.innerHTML = `<div><div><strong>${sk.slug}</strong> — ${sk.description || sk.name}</div><div class="meta">${sk.readonly ? 'Second Brain (read-only)' : 'Marchmellow Skills'}</div></div>`;
+        if (!sk.readonly) {
+          const del = document.createElement('button');
+          del.textContent = '×';
+          del.onclick = () => api('/api/skills/' + encodeURIComponent(sk.slug), 'DELETE');
+          el.appendChild(del);
+        }
+        $('skillList').appendChild(el);
+      }
+    }
+
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'snapshot') return renderSnapshot(m);
+      if (m.type === 'state') {
+        $('orb').className = 'orb ' + m.state;
+        $('stateLabel').textContent = m.state;
+        $('liveBtn').textContent = m.state === 'closed' ? 'Start Live' : 'Stop Live';
+        $('liveBtn').className = m.state === 'closed' ? 'primary' : 'danger';
+      } else if (m.type === 'caption') {
+        if (!streamingEl || streamingEl.dataset.who !== m.who) {
+          streamingEl = addFeed(m.who === 'user' ? 'user' : '', m.text);
+          streamingEl.dataset.who = m.who;
+        } else {
+          streamingEl.textContent = m.text;
+        }
+        if (m.done) streamingEl = null;
+      } else if (m.type === 'tool') {
+        streamingEl = null;
+        addFeed('tool', `→ ${m.name}(${JSON.stringify(m.args)})`);
+      } else if (m.type === 'toolEnd') {
+        addFeed('tool', `✓ ${m.name}: ${m.ok ? 'ok' : m.error || 'failed'}`);
+      } else if (m.type === 'reminder') {
+        addFeed('tool', `⏰ Reminder: ${m.commitment.text}`);
+      } else if (m.type === 'error') {
+        addFeed('error', m.message);
+      }
+    };
+
+    $('liveBtn').onclick = () => api('/api/live/toggle', 'POST');
+    $('muteBtn').onclick = () => api('/api/live/mute', 'POST', { muted: !state.muted });
+    $('browserPill').onclick = () => api('/api/browser/connect', 'POST');
+    $('hyprusePill').onclick = () => api('/api/hypruse/connect', 'POST');
+    $('textForm').onsubmit = (e) => {
+      e.preventDefault();
+      const text = $('textInput').value.trim();
+      if (!text) return;
+      $('textInput').value = '';
+      api('/api/live/text', 'POST', { text });
+    };
+    $('memForm').onsubmit = (e) => {
+      e.preventDefault();
+      const content = $('memInput').value.trim();
+      if (!content) return;
+      $('memInput').value = '';
+      api('/api/memories', 'POST', { content, category: $('memCat').value });
+    };
+    $('taskForm').onsubmit = (e) => {
+      e.preventDefault();
+      const text = $('taskInput').value.trim();
+      if (!text) return;
+      const due = $('taskDue').value.trim() || undefined;
+      const repeat = $('taskRepeat').value.trim() || undefined;
+      $('taskInput').value = '';
+      $('taskDue').value = '';
+      $('taskRepeat').value = '';
+      api('/api/commitments', 'POST', { text, due, repeat });
+    };
+    $('brainInitBtn').onclick = () => api('/api/brain/init', 'POST', { dir: $('brainPathInput').value.trim() });
+    $('brainSearchForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await api('/api/brain/search?q=' + encodeURIComponent($('brainQuery').value.trim()));
+      $('brainResults').innerHTML = '';
+      for (const r of res.results || []) {
+        const d = document.createElement('div');
+        d.className = 'item';
+        d.innerHTML = `<div><div>${r.path}</div><div class="meta">${r.snippet}</div></div>`;
+        $('brainResults').appendChild(d);
+      }
+    };
+    $('skillForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const name = $('skillName').value.trim();
+      const description = $('skillDesc').value.trim();
+      const steps = $('skillSteps').value.trim();
+      if (!name || !description || !steps) return;
+      await api('/api/skills', 'POST', { name, description, steps });
+      $('skillName').value = '';
+      $('skillDesc').value = '';
+      $('skillSteps').value = '';
+    };
+    $('saveSettingsBtn').onclick = async () => {
+      const patch = {
+        browserosMcpUrl: $('setBrowserUrl').value.trim(),
+        hypruseBin: $('setHypruseBin').value.trim(),
+        voiceName: $('setVoice').value.trim(),
+      };
+      if ($('setKey').value.trim()) patch.geminiApiKey = $('setKey').value.trim();
+      await api('/api/settings', 'POST', patch);
+      $('setKey').value = '';
+      $('settingsMsg').textContent = 'Saved.';
+    };
+  </script>
+</body>
+</html>

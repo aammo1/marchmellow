@@ -1,0 +1,21 @@
+{
+  "name": "marchmellow",
+  "version": "0.1.0",
+  "description": "Clean Omarchy-native voice assistant: Gemini Live, BrowserOS Neo MCP, Hyprland IPC, Memories & Second Brain.",
+  "type": "module",
+  "bin": {
+    "marchmellow": "./bin/marchmellow"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@google/genai": "^1.30.0",
+    "ws": "^8.18.3",
+    "zod": "^4.1.12"
+  }
+}

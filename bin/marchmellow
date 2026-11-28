@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+PORT="${PORT:-4789}"
+URL="http://127.0.0.1:${PORT}"
+
+ensure_daemon() {
+  if curl -fsS "${URL}/api/health" >/dev/null 2>&1; then
+    return 0
+  fi
+  nohup node "${ROOT_DIR}/src/server.mjs" >/tmp/marchmellow.log 2>&1 &
+  for _ in $(seq 1 30); do
+    if curl -fsS "${URL}/api/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "Marchmellow failed to start. Check /tmp/marchmellow.log" >&2
+  exit 1
+}
+
+open_hud() {
+  ensure_daemon
+  # If Hyprland already has the HUD window, toggle its special scratchpad.
+  if command -v hyprctl >/dev/null 2>&1 && hyprctl clients -j 2>/dev/null | grep -q '"class": "marchmellow-hud"'; then
+    hyprctl dispatch togglespecialworkspace marchmellow >/dev/null 2>&1 || true
+    return 0
+  fi
+  BROWSER="$(command -v chromium || command -v google-chrome-stable || true)"
+  if [[ -z "${BROWSER}" ]]; then
+    xdg-open "${URL}" >/dev/null 2>&1 &
+    return 0
+  fi
+  exec "${BROWSER}" \
+    --app="${URL}" \
+    --class=marchmellow-hud \
+    --ozone-platform=wayland \
+    --window-size=480,680 \
+    >/dev/null 2>&1 &
+}
+
+case "${1:---hud}" in
+  --daemon)
+    exec node "${ROOT_DIR}/src/server.mjs"
+    ;;
+  --talk)
+    ensure_daemon
+    curl -fsS -X POST "${URL}/api/live/toggle" >/dev/null
+    ;;
+  --hud)
+    open_hud
+    ;;
+  *)
+    echo "Usage: marchmellow [--hud | --talk | --daemon]"
+    exit 1
+    ;;
+esac
