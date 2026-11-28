@@ -113,7 +113,7 @@ export async function startServer({ projectDir = PROJECT_DIR, portOverride } = {
         buildSystemPrompt({ memory, secondBrain, skills, browser, hypruse, speechLang: config.speechLang }),
       tools: () => tools.declarations(),
       onToolCall: async (name, args, ctx) => {
-        const res = await tools.execute(name, args, ctx);
+        const res = await tools.execute(name, args, { ...ctx, emitEvent: broadcast });
         if (['remember', 'forget_memory', 'add_commitment', 'complete_commitment', 'save_skill'].includes(name)) {
           broadcast(statePayload());
         }

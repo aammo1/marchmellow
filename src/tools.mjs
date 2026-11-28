@@ -115,26 +115,51 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
     {
       name: 'focus_window',
       description: 'Focus an open Hyprland window by app class, title, or address.',
-      parameters: z.object({ query: z.string().min(1) }),
-      run: ({ query }) => hyprland.focusWindow(query),
+      parameters: z.object({
+        query: z.string().optional(),
+        app: z.string().optional(),
+        title: z.string().optional(),
+      }),
+      run: ({ query, app, title }) => hyprland.focusWindow(query || app || title || ''),
     },
     {
       name: 'close_window',
       description: 'Close an open Hyprland window by app class, title, or address.',
-      parameters: z.object({ query: z.string().min(1) }),
-      run: ({ query }) => hyprland.closeWindow(query),
+      parameters: z.object({
+        query: z.string().optional(),
+        app: z.string().optional(),
+        title: z.string().optional(),
+      }),
+      run: ({ query, app, title }) => hyprland.closeWindow(query || app || title || ''),
     },
     {
       name: 'switch_workspace',
       description: 'Switch Hyprland to a workspace number or name (e.g. "1", "2", "special:marchmellow").',
-      parameters: z.object({ workspace: z.string().min(1) }),
-      run: ({ workspace }) => hyprland.switchWorkspace(workspace),
+      parameters: z.object({ workspace: z.union([z.string(), z.number()]) }),
+      run: ({ workspace }) => hyprland.switchWorkspace(String(workspace)),
     },
     {
       name: 'open_app_or_url',
-      description: 'Launch an app, URL, or folder on Omarchy via Hyprland.',
-      parameters: z.object({ target: z.string().min(1) }),
-      run: ({ target }) => hyprland.openTarget(target),
+      description: 'Launch any installed app (e.g. "flea", "concat", "chrome", "files", "terminal", "zen"), URL, or folder on Omarchy via Hyprland.',
+      parameters: z.object({
+        target: z.string().optional(),
+        app: z.string().optional(),
+        url: z.string().optional(),
+        name: z.string().optional(),
+      }),
+      run: ({ target, app, url, name }) => hyprland.openTarget(target || app || url || name || ''),
+    },
+    {
+      name: 'draw_diagram',
+      description: 'Render a visual Mermaid diagram (flowchart, sequenceDiagram, mindmap, timeline, stateDiagram) directly inside the Marchmellow HUD.',
+      parameters: z.object({
+        title: z.string().optional(),
+        mermaid: z.string().min(1),
+      }),
+      run: ({ title = 'Diagram', mermaid }, ctx) => {
+        ctx?.emitEvent?.({ type: 'diagram', title, mermaid });
+        return { ok: true, drawn: true, title };
+      },
     },
     {
       name: 'notify',
@@ -154,9 +179,9 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
     {
       name: 'run_shell',
       description: 'Run a shell command on the laptop (files, git, scripts, system checks).',
-      parameters: z.object({ command: z.string().min(1) }),
+      parameters: z.object({ command: z.string().optional(), cmd: z.string().optional() }),
       slow: true,
-      run: ({ command }) => hyprland.runShell(command),
+      run: ({ command, cmd }) => hyprland.runShell(command || cmd || ''),
     },
   ];
 
@@ -207,13 +232,13 @@ export function buildSystemPrompt({ memory, secondBrain, skills, browser, hyprus
   const langNote =
     speechLang && speechLang !== 'auto'
       ? `Reply in ${speechLang} unless the user switches language.`
-      : 'Reply in the same language the user speaks.';
+      : 'Reply in the same language the user speaks. Never mishear accented English as Arabic or Urdu script; if unsure, use English.';
 
   return [
     'You are Marchmellow, a fast, calm, reliable voice assistant running natively on Omarchy Linux (Hyprland).',
     'Speak concisely in plain natural sentences (1–3 sentences). No markdown, bullet lists, or file paths spoken aloud.',
     'Before slow tools (browser, hypruse, or shell), say a short beat like "On it" and report the result clearly when done.',
-    'Use your tools directly instead of explaining how to do things manually.',
+    'Use your tools directly instead of explaining how to do things manually. You HAVE draw_diagram to render Mermaid diagrams in the HUD, and open_app_or_url to launch any installed app (including flea, concat, chrome, files, terminal, zen). Always try open_app_or_url before saying you do not know an app.',
     browserLine,
     hypruseLine,
     langNote,

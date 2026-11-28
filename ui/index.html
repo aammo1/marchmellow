@@ -183,10 +183,13 @@
     </section>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
   <script>
+    if (window.mermaid) window.mermaid.initialize({ startOnLoad: false, theme: 'dark' });
     const $ = (id) => document.getElementById(id);
     let state = { liveState: 'closed', muted: false };
-    let streamingEl = null;
+    let activeUserEl = null;
+    let activeBotEl = null;
 
     document.querySelectorAll('nav button').forEach((btn) => {
       btn.onclick = () => {
@@ -294,15 +297,41 @@
         $('liveBtn').textContent = m.state === 'closed' ? 'Start Live' : 'Stop Live';
         $('liveBtn').className = m.state === 'closed' ? 'primary' : 'danger';
       } else if (m.type === 'caption') {
-        if (!streamingEl || streamingEl.dataset.who !== m.who) {
-          streamingEl = addFeed(m.who === 'user' ? 'user' : '', m.text);
-          streamingEl.dataset.who = m.who;
+        if (m.who === 'user') {
+          if (!activeUserEl) activeUserEl = addFeed('user', m.text);
+          else activeUserEl.textContent = m.text;
+          if (m.done) activeUserEl = null;
         } else {
-          streamingEl.textContent = m.text;
+          if (!activeBotEl) activeBotEl = addFeed('', m.text);
+          else activeBotEl.textContent = m.text;
+          if (m.done) activeBotEl = null;
         }
-        if (m.done) streamingEl = null;
+        $('feed').scrollTop = $('feed').scrollHeight;
+      } else if (m.type === 'diagram') {
+        const box = document.createElement('div');
+        box.className = 'msg';
+        box.style.maxWidth = '100%';
+        const title = document.createElement('div');
+        title.className = 'meta';
+        title.style.marginBottom = '6px';
+        title.textContent = m.title || 'Diagram';
+        const graph = document.createElement('div');
+        box.appendChild(title);
+        box.appendChild(graph);
+        $('feed').appendChild(box);
+        if (window.mermaid) {
+          window.mermaid.render('mmd-' + Date.now(), m.mermaid).then(({ svg }) => {
+            graph.innerHTML = svg;
+            $('feed').scrollTop = $('feed').scrollHeight;
+          }).catch(() => {
+            graph.textContent = m.mermaid;
+          });
+        } else {
+          graph.textContent = m.mermaid;
+        }
       } else if (m.type === 'tool') {
-        streamingEl = null;
+        activeUserEl = null;
+        activeBotEl = null;
         addFeed('tool', `→ ${m.name}(${JSON.stringify(m.args)})`);
       } else if (m.type === 'toolEnd') {
         addFeed('tool', `✓ ${m.name}: ${m.ok ? 'ok' : m.error || 'failed'}`);
