@@ -44,7 +44,8 @@ function repairArgs(val) {
 /**
  * Lightweight stdio JSON-RPC 2.0 MCP client for Hypruse (native Hyprland computer-use MCP).
  */
-export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', getCommand, args = [], spawnImpl = spawn } = {}) {
+export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', getCommand, args = [], exclude = [], spawnImpl = spawn } = {}) {
+  const excluded = new Set(exclude);
   let proc = null;
   let nextId = 1;
   let buffer = '';
@@ -162,7 +163,7 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
       ]);
       sendNotification('notifications/initialized', {});
       const listed = await sendRpc('tools/list', {}, 5_000);
-      cachedTools = Array.isArray(listed?.tools) ? listed.tools : [];
+      cachedTools = (Array.isArray(listed?.tools) ? listed.tools : []).filter((t) => !excluded.has(t.name));
       connected = true;
       lastError = '';
       return { ok: true, count: cachedTools.length, tools: cachedTools.map((t) => t.name) };

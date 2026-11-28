@@ -32,6 +32,9 @@ export async function startServer({ projectDir = PROJECT_DIR, portOverride } = {
     name: 'hypruse',
     prefix: 'hypruse_',
     getCommand: () => config.hypruseBin,
+    // Exclude Hypruse's classic-Hyprland launch/hypr tools (incompatible with Omarchy's Hyprland Lua);
+    // Marchmellow's native open_app_or_url, focus_window, close_window, fullscreen_window handle those.
+    exclude: ['launch', 'hypr'],
   });
   const hyprland = createHyprlandTools({ allowShell: () => config.allowShell });
   const extractor = createAutoExtractor({
