@@ -130,7 +130,16 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
       name: 'close_window',
       description: 'Close an open Hyprland window by app class, title, or address.',
       parameters: z.object({ query: z.string().optional() }).passthrough(),
-      run: (args) => hyprland.closeWindow(pickStr(args, 'query', 'app', 'title', 'name', 'window')),
+      run: (args) => hyprland.closeWindow(pickStr(args, 'query', 'app', 'title', 'name', 'window', 'target')),
+    },
+    {
+      name: 'fullscreen_window',
+      description: 'Toggle fullscreen or maximized mode on an open Hyprland window (e.g. "chrome", "flea", or the active window).',
+      parameters: z.object({
+        query: z.string().optional(),
+        mode: z.enum(['fullscreen', 'maximized']).optional(),
+      }).passthrough(),
+      run: (args) => hyprland.fullscreenWindow(pickStr(args, 'query', 'target', 'app', 'title', 'window'), args?.mode),
     },
     {
       name: 'switch_workspace',

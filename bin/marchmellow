@@ -24,7 +24,8 @@ open_hud() {
   ensure_daemon
   # If Hyprland already has the HUD window, toggle its special scratchpad.
   if command -v hyprctl >/dev/null 2>&1 && hyprctl clients -j 2>/dev/null | grep -q '"class": "marchmellow-hud"'; then
-    hyprctl dispatch togglespecialworkspace marchmellow >/dev/null 2>&1 || true
+    hyprctl eval 'hl.dispatch(hl.dsp.workspace.toggle_special("marchmellow"))' >/dev/null 2>&1 || \
+      hyprctl dispatch togglespecialworkspace marchmellow >/dev/null 2>&1 || true
     return 0
   fi
   BROWSER="$(command -v chromium || command -v google-chrome-stable || true)"

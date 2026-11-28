@@ -96,10 +96,51 @@ function spawnDetached(cmd) {
   });
 }
 
+const MATCH_NOISE = new Set(['app', 'apps', 'browser', 'window', 'stable', 'the', 'my']);
+const normTokens = (s) =>
+  String(s ?? '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2 && !MATCH_NOISE.has(w));
+
+function matchWindow(windows, query) {
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) return null;
+  const direct = windows.find(
+    (w) =>
+      w.address.toLowerCase() === q ||
+      w.class.toLowerCase().includes(q) ||
+      w.title.toLowerCase().includes(q),
+  );
+  if (direct) return direct;
+  const qTokens = normTokens(q);
+  if (!qTokens.length) return null;
+  let best = null;
+  let bestScore = 0;
+  for (const w of windows) {
+    const hay = `${w.class} ${w.title}`.toLowerCase();
+    const score = qTokens.reduce((n, tok) => n + (hay.includes(tok) ? 1 : 0), 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = w;
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
+
+const luaStr = (s) => JSON.stringify(String(s));
+
 export function createHyprlandTools({ exec = runBin, launch = spawnDetached, allowShell = () => true, findDesktop = findDesktopEntry } = {}) {
   async function hasBin(bin) {
     const r = await exec('bash', ['-lc', `command -v ${JSON.stringify(bin)} >/dev/null 2>&1`]);
     return r.ok;
+  }
+
+  /** Try Hyprland Lua (`hyprctl eval`) first, fall back to classic `hyprctl dispatch`. */
+  async function hyprLuaOrClassic(luaCode, classicArgs) {
+    const luaRes = await exec('hyprctl', ['eval', luaCode]);
+    if (luaRes.ok && !/error:/i.test(luaRes.stdout)) return luaRes;
+    return exec('hyprctl', ['dispatch', ...classicArgs]);
   }
 
   return {
@@ -121,41 +162,58 @@ export function createHyprlandTools({ exec = runBin, launch = spawnDetached, all
     },
 
     async focusWindow(query) {
-      const q = String(query ?? '').trim().toLowerCase();
-      if (!q) return { ok: false, error: 'Window query is required.' };
       const listed = await this.listWindows();
       if (!listed.ok) return listed;
-      const hit = listed.windows.find(
-        (w) =>
-          w.address.toLowerCase() === q ||
-          w.class.toLowerCase().includes(q) ||
-          w.title.toLowerCase().includes(q),
-      );
+      const hit = matchWindow(listed.windows, query);
       if (!hit) return { ok: false, error: `No window matching "${query}".` };
-      const res = await exec('hyprctl', ['dispatch', 'focuswindow', `address:${hit.address}`]);
+      const addr = `address:${hit.address}`;
+      const res = await hyprLuaOrClassic(
+        `hl.dispatch(hl.dsp.focus({ window = ${luaStr(addr)} }))`,
+        ['focuswindow', addr],
+      );
       return res.ok ? { ok: true, focused: hit } : res;
     },
 
     async closeWindow(query) {
-      const q = String(query ?? '').trim().toLowerCase();
-      if (!q) return { ok: false, error: 'Window query is required.' };
       const listed = await this.listWindows();
       if (!listed.ok) return listed;
-      const hit = listed.windows.find(
-        (w) =>
-          w.address.toLowerCase() === q ||
-          w.class.toLowerCase().includes(q) ||
-          w.title.toLowerCase().includes(q),
-      );
+      const hit = matchWindow(listed.windows, query);
       if (!hit) return { ok: false, error: `No window matching "${query}".` };
-      const res = await exec('hyprctl', ['dispatch', 'closewindow', `address:${hit.address}`]);
+      const addr = `address:${hit.address}`;
+      const res = await hyprLuaOrClassic(
+        `hl.dispatch(hl.dsp.focus({ window = ${luaStr(addr)} })); hl.dispatch(hl.dsp.window.close())`,
+        ['closewindow', addr],
+      );
       return res.ok ? { ok: true, closed: hit } : res;
+    },
+
+    async fullscreenWindow(query, mode = 'fullscreen') {
+      const targetMode = mode === 'maximized' ? 'maximized' : 'fullscreen';
+      if (query) {
+        const f = await this.focusWindow(query);
+        if (!f.ok) return f;
+      }
+      const res = await hyprLuaOrClassic(
+        `hl.dispatch(hl.dsp.window.fullscreen({ mode = ${luaStr(targetMode)} }))`,
+        ['fullscreen', targetMode === 'maximized' ? '1' : '0'],
+      );
+      return res.ok ? { ok: true, mode: targetMode, target: query || 'active' } : res;
     },
 
     async switchWorkspace(workspace) {
       const ws = String(workspace ?? '').trim();
       if (!ws) return { ok: false, error: 'Workspace number or name is required.' };
-      return exec('hyprctl', ['dispatch', 'workspace', ws]);
+      if (ws.startsWith('special:')) {
+        const name = ws.slice('special:'.length);
+        return hyprLuaOrClassic(
+          `hl.dispatch(hl.dsp.workspace.toggle_special(${luaStr(name)}))`,
+          ['togglespecialworkspace', name],
+        );
+      }
+      return hyprLuaOrClassic(
+        `hl.dispatch(hl.dsp.focus({ workspace = ${luaStr(ws)} }))`,
+        ['workspace', ws],
+      );
     },
 
     async openTarget(target) {
