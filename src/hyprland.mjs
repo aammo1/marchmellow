@@ -11,8 +11,10 @@ const DANGEROUS_RE = /(?:^|[;&|\s])(rm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/(?:\s|$)|mkfs
 const APP_ALIASES = {
   chrome: ['google-chrome-stable', 'google-chrome', 'chromium'],
   'google chrome': ['google-chrome-stable', 'google-chrome', 'chromium'],
+  'chrome browser': ['google-chrome-stable', 'google-chrome', 'chromium'],
   chromium: ['chromium', 'google-chrome-stable'],
-  browser: ['chromium', 'google-chrome-stable', 'zen-browser', 'firefox'],
+  browser: ['google-chrome-stable', 'chromium', 'zen-browser', 'firefox'],
+  'default browser': ['google-chrome-stable', 'chromium', 'zen-browser', 'firefox'],
   zen: ['zen-browser', 'zen'],
   files: ['nautilus', 'thunar', 'dolphin', 'nemo'],
   'file manager': ['nautilus', 'thunar', 'dolphin', 'nemo'],
@@ -227,8 +229,8 @@ export function createHyprlandTools({ exec = runBin, launch = spawnDetached, all
         const expanded = t.startsWith('~') ? path.join(os.homedir(), t.slice(1)) : t;
         return launch(`xdg-open ${JSON.stringify(expanded)}`);
       }
-      // Clean casual suffixes like "concat app" or "flea apps"
-      const cleaned = t.replace(/\s+apps?$/i, '').trim();
+      // Clean casual suffixes like "concat app", "flea apps", "Chrome browser"
+      const cleaned = t.replace(/\s+(?:apps?|browser|window)$/i, '').trim() || t;
       const lower = cleaned.toLowerCase();
       // 2. Direct binary (exact or lowercase, including ~/.local/bin)
       const binName = cleaned.split(/\s+/)[0];
@@ -239,8 +241,8 @@ export function createHyprlandTools({ exec = runBin, launch = spawnDetached, all
       if (lowerBin !== binName && (await hasBin(lowerBin))) {
         return launch(cleaned.replace(binName, lowerBin));
       }
-      // 3. Common aliases (Chrome, Files, Terminal, VS Code, etc.)
-      for (const candidate of APP_ALIASES[lower] ?? []) {
+      // 3. Common aliases (Chrome, Files, Terminal, VS Code, default browser, etc.)
+      for (const candidate of APP_ALIASES[t.toLowerCase()] ?? APP_ALIASES[lower] ?? []) {
         if (await hasBin(candidate)) {
           return launch(candidate);
         }
