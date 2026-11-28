@@ -8,6 +8,14 @@ function toJsonSchema(tool) {
   return schema;
 }
 
+const pickStr = (obj, ...keys) => {
+  for (const k of keys) {
+    if (typeof obj?.[k] === 'string' && obj[k].trim()) return obj[k].trim();
+  }
+  const any = Object.values(obj ?? {}).find((v) => typeof v === 'string' && v.trim());
+  return any ? any.trim() : '';
+};
+
 export function createToolRegistry({ memory, secondBrain, skills, hyprland, browser, hypruse }) {
   const coreTools = [
     // ---------- Automatic Memory (Facts) ----------
@@ -115,22 +123,14 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
     {
       name: 'focus_window',
       description: 'Focus an open Hyprland window by app class, title, or address.',
-      parameters: z.object({
-        query: z.string().optional(),
-        app: z.string().optional(),
-        title: z.string().optional(),
-      }),
-      run: ({ query, app, title }) => hyprland.focusWindow(query || app || title || ''),
+      parameters: z.object({ query: z.string().optional() }).passthrough(),
+      run: (args) => hyprland.focusWindow(pickStr(args, 'query', 'app', 'title', 'name', 'window')),
     },
     {
       name: 'close_window',
       description: 'Close an open Hyprland window by app class, title, or address.',
-      parameters: z.object({
-        query: z.string().optional(),
-        app: z.string().optional(),
-        title: z.string().optional(),
-      }),
-      run: ({ query, app, title }) => hyprland.closeWindow(query || app || title || ''),
+      parameters: z.object({ query: z.string().optional() }).passthrough(),
+      run: (args) => hyprland.closeWindow(pickStr(args, 'query', 'app', 'title', 'name', 'window')),
     },
     {
       name: 'switch_workspace',
@@ -140,14 +140,9 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
     },
     {
       name: 'open_app_or_url',
-      description: 'Launch any installed app (e.g. "flea", "concat", "chrome", "files", "terminal", "zen"), URL, or folder on Omarchy via Hyprland.',
-      parameters: z.object({
-        target: z.string().optional(),
-        app: z.string().optional(),
-        url: z.string().optional(),
-        name: z.string().optional(),
-      }),
-      run: ({ target, app, url, name }) => hyprland.openTarget(target || app || url || name || ''),
+      description: 'Launch any installed app (e.g. "flea", "concat", "chrome", "files", "terminal", "zen"), URL, or folder on Omarchy via Hyprland. Pass {"target": "flea"}.',
+      parameters: z.object({ target: z.string().optional() }).passthrough(),
+      run: (args) => hyprland.openTarget(pickStr(args, 'target', 'app', 'command', 'url', 'name', 'path')),
     },
     {
       name: 'draw_diagram',
@@ -178,10 +173,10 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
     },
     {
       name: 'run_shell',
-      description: 'Run a shell command on the laptop (files, git, scripts, system checks).',
-      parameters: z.object({ command: z.string().optional(), cmd: z.string().optional() }),
+      description: 'Run a shell command on the laptop (files, git, scripts, system checks). Pass {"command": "..."}.',
+      parameters: z.object({ command: z.string().optional() }).passthrough(),
       slow: true,
-      run: ({ command, cmd }) => hyprland.runShell(command || cmd || ''),
+      run: (args) => hyprland.runShell(pickStr(args, 'command', 'cmd', 'script')),
     },
   ];
 

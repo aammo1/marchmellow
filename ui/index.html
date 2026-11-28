@@ -334,7 +334,7 @@
         activeBotEl = null;
         addFeed('tool', `→ ${m.name}(${JSON.stringify(m.args)})`);
       } else if (m.type === 'toolEnd') {
-        addFeed('tool', `✓ ${m.name}: ${m.ok ? 'ok' : m.error || 'failed'}`);
+        addFeed('tool', `✓ ${m.name}: ${m.ok ? 'ok' : m.error || m.result?.error || 'failed'}`);
       } else if (m.type === 'reminder') {
         addFeed('tool', `⏰ Reminder: ${m.commitment.text}`);
       } else if (m.type === 'error') {
