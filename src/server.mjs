@@ -215,11 +215,13 @@ export async function startServer({ projectDir = PROJECT_DIR, portOverride } = {
       }
       if (req.method === 'POST' && url.pathname === '/api/browser/connect') {
         const out = await browser.connect();
+        if (out.ok && live && live.state !== 'closed') { stopLive(); await startLive(); }
         broadcast(statePayload());
         return sendJson(res, 200, out);
       }
       if (req.method === 'POST' && url.pathname === '/api/hypruse/connect') {
         const out = await hypruse.connect();
+        if (out.ok && live && live.state !== 'closed') { stopLive(); await startLive(); }
         broadcast(statePayload());
         return sendJson(res, 200, out);
       }
