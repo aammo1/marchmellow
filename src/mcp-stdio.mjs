@@ -96,7 +96,10 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
     }
   }
 
-  async function connect() {
+  async function connect({ force = false } = {}) {
+    if (connected && !force && proc && !proc.killed) {
+      return { ok: true, count: cachedTools.length, tools: cachedTools.map((t) => t.name) };
+    }
     stop();
     const cmd = String(getCommand?.() ?? '').trim();
     if (!cmd) {
@@ -104,12 +107,14 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
       return { ok: false, error: lastError };
     }
     try {
-      proc = spawnImpl(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawnImpl(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+      proc = child;
       buffer = '';
       const spawnErr = new Promise((_, reject) => {
-        proc.once('error', (err) => reject(err));
+        child.once('error', (err) => reject(err));
       });
-      proc.stdout.on('data', (chunk) => {
+      child.stdout.on('data', (chunk) => {
+        if (proc !== child) return;
         buffer += chunk.toString('utf8');
         let nl;
         while ((nl = buffer.indexOf('\n')) >= 0) {
@@ -118,8 +123,10 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
           handleLine(line);
         }
       });
-      proc.stderr.on('data', () => {});
-      proc.on('exit', () => {
+      child.stderr.on('data', () => {});
+      child.on('exit', () => {
+        if (proc !== child) return;
+        proc = null;
         connected = false;
         rejectAll(new Error(`${name} exited.`));
       });
