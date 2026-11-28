@@ -24,6 +24,23 @@ function sanitizeSchema(schema) {
   return clone;
 }
 
+function repairArgs(val) {
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+      try { return repairArgs(JSON.parse(s)); } catch {}
+    }
+    return val;
+  }
+  if (Array.isArray(val)) return val.map(repairArgs);
+  if (val && typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) out[k] = repairArgs(v);
+    return out;
+  }
+  return val;
+}
+
 /**
  * Lightweight stdio JSON-RPC 2.0 MCP client for Hypruse (native Hyprland computer-use MCP).
  */
@@ -162,7 +179,7 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
       if (!res.ok) return { ok: false, error: `${name} is offline (${res.error}).` };
     }
     try {
-      const result = await sendRpc('tools/call', { name: toolName, arguments: toolArgs }, 30_000);
+      const result = await sendRpc('tools/call', { name: toolName, arguments: repairArgs(toolArgs) }, 30_000);
       const textParts = (result?.content ?? [])
         .filter((c) => c?.type === 'text' && c.text)
         .map((c) => c.text);

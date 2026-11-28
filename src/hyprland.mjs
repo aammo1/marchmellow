@@ -20,6 +20,9 @@ const APP_ALIASES = {
   vscode: ['code'],
   'vs code': ['code'],
   'visual studio code': ['code'],
+  calculator: ['omacalc', 'gnome-calculator', 'qalculate-gtk'],
+  'gnome-calculator': ['omacalc', 'gnome-calculator'],
+  omacalc: ['omacalc'],
 };
 
 async function runBin(bin, args = [], opts = {}) {
