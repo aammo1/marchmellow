@@ -5,8 +5,14 @@ import path from 'node:path';
 export const DEFAULT_LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-09-2025';
 export const DEFAULT_EXTRACTOR_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_VOICE = 'Aoede';
+export const DEFAULT_VOICE_MODE = 'pi';
+export const DEFAULT_TTS_BIN = 'piper';
+export const DEFAULT_TTS_RATE = 22050;
 export const DEFAULT_PORT = 4789;
-export const DEFAULT_BROWSEROS_URL = 'http://127.0.0.1:9100/mcp';
+export const DEFAULT_BROWSEROS_URL = 'http://127.0.0.1:9010/mcp';
+export const DEFAULT_BRAIN_PROVIDER = 'google';
+export const DEFAULT_BRAIN_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434/v1';
 
 export function expandHome(p, home = os.homedir()) {
   const s = String(p ?? '').trim();
@@ -29,7 +35,7 @@ export function pathsFor(home = os.homedir()) {
     configFile: path.join(configDir, 'config.json'),
     memoryFile: path.join(dataDir, 'memory.json'),
     sessionsDir: path.join(dataDir, 'sessions'),
-    defaultSecondBrainDir: path.join(home, 'tal7a marchmelowOS'),
+    defaultSecondBrainDir: path.join(home, 'marchmellow', 'SecondBrain'),
   };
 }
 
@@ -62,23 +68,73 @@ export function loadConfig({ projectDir = process.cwd(), home = os.homedir(), en
       saved = {};
     }
   }
-  const pick = (envKey, cfgKey, fallback = '') =>
-    String(env[envKey] ?? dot[envKey] ?? saved[cfgKey] ?? fallback).trim();
+  const pick = (envKey, cfgKey, fallback = '') => {
+    for (const candidate of [env[envKey], dot[envKey], cfgKey ? saved[cfgKey] : undefined, fallback]) {
+      if (candidate === undefined || candidate === null) continue;
+      const trimmed = String(candidate).trim();
+      if (trimmed !== '') return trimmed;
+    }
+    return '';
+  };
+
+  const pickBool = (envKey, cfgKey, fallback = false) => {
+    for (const candidate of [env[envKey], dot[envKey], cfgKey ? saved[cfgKey] : undefined]) {
+      if (candidate === undefined || candidate === null) continue;
+      if (typeof candidate === 'boolean') return candidate;
+      const trimmed = String(candidate).trim().toLowerCase();
+      if (trimmed === '') continue;
+      if (['1', 'true', 'yes', 'on'].includes(trimmed)) return true;
+      if (['0', 'false', 'no', 'off'].includes(trimmed)) return false;
+    }
+    return fallback;
+  };
 
   const rawBrain = pick('SECOND_BRAIN_DIR', 'secondBrainDir', p.defaultSecondBrainDir);
+  const geminiApiKey = pick('GEMINI_API_KEY', 'geminiApiKey', '');
+  const brainProvider = pick('BRAIN_PROVIDER', 'brainProvider', DEFAULT_BRAIN_PROVIDER);
+  const brainModel = pick('BRAIN_MODEL', 'brainModel', DEFAULT_BRAIN_MODEL);
+  const brainBaseUrl = pick(
+    'BRAIN_BASE_URL',
+    'brainBaseUrl',
+    brainProvider === 'ollama' ? DEFAULT_OLLAMA_BASE_URL : '',
+  );
+  const providerApiKeyFallback =
+    brainProvider === 'google'
+      ? geminiApiKey
+      : brainProvider === 'openai'
+        ? pick('OPENAI_API_KEY', null, '')
+        : brainProvider === 'anthropic'
+          ? pick('ANTHROPIC_API_KEY', null, '')
+          : '';
+  const brainApiKey = pick('BRAIN_API_KEY', 'brainApiKey', providerApiKeyFallback);
+  const brainThinkingLevel = pick('BRAIN_THINKING_LEVEL', 'brainThinkingLevel', 'medium');
 
   return {
-    geminiApiKey: pick('GEMINI_API_KEY', 'geminiApiKey', ''),
+    geminiApiKey,
     liveModel: pick('LIVE_MODEL', 'liveModel', DEFAULT_LIVE_MODEL),
     extractorModel: pick('EXTRACTOR_MODEL', 'extractorModel', DEFAULT_EXTRACTOR_MODEL),
     voiceName: pick('VOICE_NAME', 'voiceName', DEFAULT_VOICE),
+    voiceMode: pick('VOICE_MODE', 'voiceMode', DEFAULT_VOICE_MODE),
+    ttsBin: pick('TTS_BIN', 'ttsBin', DEFAULT_TTS_BIN),
+    ttsModel: pick('TTS_MODEL', 'ttsModel', ''),
+    ttsRate: Number(pick('TTS_RATE', 'ttsRate', String(DEFAULT_TTS_RATE))) || DEFAULT_TTS_RATE,
     speechLang: pick('SPEECH_LANG', 'speechLang', 'auto'),
     browserosMcpUrl: pick('BROWSEROS_MCP_URL', 'browserosMcpUrl', DEFAULT_BROWSEROS_URL),
+    browserosMcpBin: pick('BROWSEROS_MCP_BIN', 'browserosMcpBin', ''),
     hypruseBin: pick('HYPRUSE_BIN', 'hypruseBin', 'hypruse'),
+    hypruseBackground: pickBool('HYPRUSE_BACKGROUND', 'hypruseBackground', false),
     secondBrainDir: expandHome(rawBrain, home),
     autoExtractFacts: saved.autoExtractFacts ?? true,
     port: Number(pick('PORT', 'port', String(DEFAULT_PORT))) || DEFAULT_PORT,
     allowShell: saved.allowShell ?? true,
+    allowActions: pickBool('ALLOW_ACTIONS', 'allowActions', false),
+    skipAllow: pickBool('SKIP_ALLOW', 'skipAllow', false),
+    rawReadOnly: true,
+    brainProvider,
+    brainModel,
+    brainBaseUrl,
+    brainApiKey,
+    brainThinkingLevel,
     paths: p,
   };
 }
@@ -99,12 +155,24 @@ export function saveConfigPatch(patch, { home = os.homedir() } = {}) {
     'liveModel',
     'extractorModel',
     'voiceName',
+    'voiceMode',
+    'ttsBin',
+    'ttsModel',
+    'ttsRate',
     'speechLang',
     'browserosMcpUrl',
+    'browserosMcpBin',
     'hypruseBin',
+    'hypruseBackground',
     'secondBrainDir',
     'autoExtractFacts',
     'allowShell',
+    'allowActions',
+    'brainProvider',
+    'brainModel',
+    'brainBaseUrl',
+    'brainApiKey',
+    'brainThinkingLevel',
   ];
   for (const k of allowed) {
     if (k in patch && patch[k] !== undefined) cur[k] = patch[k];

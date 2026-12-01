@@ -42,6 +42,9 @@ open_hud() {
 }
 
 case "${1:---hud}" in
+  doctor|--doctor)
+    exec node "${ROOT_DIR}/src/doctor.mjs"
+    ;;
   --daemon)
     exec node "${ROOT_DIR}/src/server.mjs"
     ;;
@@ -53,7 +56,7 @@ case "${1:---hud}" in
     open_hud
     ;;
   *)
-    echo "Usage: marchmellow [--hud | --talk | --daemon]"
+    echo "Usage: marchmellow [--hud | --talk | --daemon | doctor]"
     exit 1
     ;;
 esac

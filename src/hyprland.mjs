@@ -23,8 +23,20 @@ const APP_ALIASES = {
   'vs code': ['code'],
   'visual studio code': ['code'],
   calculator: ['omacalc', 'gnome-calculator', 'qalculate-gtk'],
+  'calculator app': ['omacalc', 'gnome-calculator', 'qalculate-gtk'],
   'gnome-calculator': ['omacalc', 'gnome-calculator'],
   omacalc: ['omacalc'],
+  kcalc: ['omacalc', 'gnome-calculator', 'qalculate-gtk'],
+  qalc: ['omacalc', 'gnome-calculator', 'qalculate-gtk'],
+  calc: ['omacalc', 'gnome-calculator', 'qalculate-gtk'],
+  omakcalc: ['omacalc', 'gnome-calculator', 'qalculate-gtk'],
+  browseros: ['browseros-neo', 'browseros', 'browserclaw'],
+  'browseros neo': ['browseros-neo', 'browseros', 'browserclaw'],
+  'browser os neo': ['browseros-neo', 'browseros', 'browserclaw'],
+  'browser-neo': ['browseros-neo', 'browseros', 'browserclaw'],
+  'browser-os-neo': ['browseros-neo', 'browseros', 'browserclaw'],
+  'browser new': ['browseros-neo', 'browseros', 'browserclaw'],
+  browserclaw: ['browseros-neo', 'browseros', 'browserclaw'],
 };
 
 async function runBin(bin, args = [], opts = {}) {
@@ -40,6 +52,24 @@ async function runBin(bin, args = [], opts = {}) {
       ok: false,
       stdout: String(err.stdout ?? '').trim(),
       stderr: String(err.stderr ?? '').trim(),
+      error: err.message,
+    };
+  }
+}
+
+async function runBinBuffer(bin, args = [], opts = {}) {
+  try {
+    const { stdout } = await execFileAsync(bin, args, {
+      timeout: opts.timeoutMs ?? 15_000,
+      maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024,
+      encoding: 'buffer',
+      ...opts,
+    });
+    return { ok: true, buffer: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout) };
+  } catch (err) {
+    return {
+      ok: false,
+      stderr: err.stderr ? String(err.stderr).trim() : '',
       error: err.message,
     };
   }
@@ -135,7 +165,58 @@ function matchWindow(windows, query) {
 
 const luaStr = (s) => JSON.stringify(String(s));
 
-export function createHyprlandTools({ exec = runBin, launch = spawnDetached, allowShell = () => true, findDesktop = findDesktopEntry } = {}) {
+const KEY_ALIASES = {
+  enter: 'Return',
+  return: 'Return',
+  esc: 'Escape',
+  escape: 'Escape',
+  backspace: 'BackSpace',
+  tab: 'Tab',
+  space: 'space',
+  up: 'Up',
+  down: 'Down',
+  left: 'Left',
+  right: 'Right',
+  delete: 'Delete',
+  del: 'Delete',
+  home: 'Home',
+  end: 'End',
+  pageup: 'Prior',
+  pgup: 'Prior',
+  pagedown: 'Next',
+  pgdn: 'Next',
+};
+
+const MOD_ALIASES = {
+  ctrl: 'ctrl',
+  control: 'ctrl',
+  alt: 'alt',
+  mod1: 'alt',
+  shift: 'shift',
+  logo: 'logo',
+  super: 'logo',
+  meta: 'logo',
+  win: 'logo',
+  mod4: 'logo',
+  altgr: 'altgr',
+};
+
+function normalizeKeyName(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  if (KEY_ALIASES[lower]) return KEY_ALIASES[lower];
+  const fnMatch = /^f(\d{1,2})$/i.exec(s);
+  if (fnMatch) return `F${fnMatch[1]}`;
+  return s;
+}
+
+function normalizeModifier(raw) {
+  const lower = String(raw ?? '').trim().toLowerCase();
+  return MOD_ALIASES[lower] ?? lower;
+}
+
+export function createHyprlandTools({ exec = runBin, execBuffer = runBinBuffer, launch = spawnDetached, allowShell = () => true, findDesktop = findDesktopEntry } = {}) {
   async function hasBin(bin) {
     const r = await exec('bash', ['-lc', `command -v ${JSON.stringify(bin)} >/dev/null 2>&1`]);
     return r.ok;
@@ -186,7 +267,7 @@ export function createHyprlandTools({ exec = runBin, launch = spawnDetached, all
       if (!hit) return { ok: false, error: `No window matching "${query}".` };
       const addr = `address:${hit.address}`;
       const res = await hyprLuaOrClassic(
-        `hl.dispatch(hl.dsp.focus({ window = ${luaStr(addr)} })); hl.dispatch(hl.dsp.window.close())`,
+        `hl.dispatch(hl.dsp.window.close({ window = ${luaStr(addr)} }))`,
         ['closewindow', addr],
       );
       return res.ok ? { ok: true, closed: hit } : res;
@@ -267,6 +348,90 @@ export function createHyprlandTools({ exec = runBin, launch = spawnDetached, all
 
     async clipboardPaste() {
       return exec('wl-paste', ['--no-newline']);
+    },
+
+    async captureScreen() {
+      const res = await execBuffer('grim', ['-t', 'jpeg', '-q', '65', '-'], { timeoutMs: 10_000, maxBuffer: 16 * 1024 * 1024 });
+      if (!res.ok || !res.buffer?.length) {
+        return { ok: false, error: res.error || res.stderr || 'Failed to capture screen with grim.' };
+      }
+      return {
+        ok: true,
+        output: 'Captured current screen image. Describe what you see.',
+        images: [{ data: res.buffer.toString('base64'), mediaType: 'image/jpeg' }],
+      };
+    },
+
+    async typeText(text, { window, pressEnter = false } = {}) {
+      const str = String(text ?? '');
+      if (!str) return { ok: false, error: 'Text to type is required.' };
+      if (window) {
+        const focused = await this.focusWindow(window);
+        if (!focused.ok) return focused;
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      const res = await exec('wtype', ['--', str]);
+      if (!res.ok) {
+        return { ok: false, error: res.error || res.stderr || 'Failed to type text with wtype.' };
+      }
+      if (pressEnter) {
+        const enterRes = await exec('wtype', ['-k', 'Return']);
+        if (!enterRes.ok) {
+          return { ok: false, error: enterRes.error || enterRes.stderr || 'Failed to press Return with wtype.' };
+        }
+      }
+      return { ok: true, typed: str, pressEnter: Boolean(pressEnter) };
+    },
+
+    async pressKey(key, { modifiers = [], window } = {}) {
+      const rawKey = String(key ?? '').trim();
+      if (!rawKey) return { ok: false, error: 'Key is required.' };
+
+      const comboParts = rawKey.includes('+') && rawKey !== '+'
+        ? rawKey.split('+').map((p) => p.trim()).filter(Boolean)
+        : [rawKey];
+
+      const keyPart = comboParts.pop();
+      const rawMods = [
+        ...(Array.isArray(modifiers) ? modifiers : []),
+        ...comboParts,
+      ];
+
+      const resolvedKey = normalizeKeyName(keyPart);
+      if (!resolvedKey) return { ok: false, error: 'Key is required.' };
+
+      const resolvedMods = [];
+      for (const m of rawMods) {
+        const norm = normalizeModifier(m);
+        if (norm && !resolvedMods.includes(norm)) {
+          resolvedMods.push(norm);
+        }
+      }
+
+      if (window) {
+        const focused = await this.focusWindow(window);
+        if (!focused.ok) return focused;
+        await new Promise((r) => setTimeout(r, 120));
+      }
+
+      const keyArgs =
+        resolvedMods.length > 0 && resolvedKey.length === 1
+          ? [resolvedKey]
+          : resolvedKey.length === 1
+            ? ['--', resolvedKey]
+            : ['-k', resolvedKey];
+
+      const argv = [
+        ...resolvedMods.flatMap((m) => ['-M', m]),
+        ...keyArgs,
+        ...resolvedMods.flatMap((m) => ['-m', m]),
+      ];
+
+      const res = await exec('wtype', argv);
+      if (!res.ok) {
+        return { ok: false, error: res.error || res.stderr || 'Failed to press key with wtype.' };
+      }
+      return { ok: true, key: resolvedKey, modifiers: resolvedMods };
     },
 
     async runShell(command, { cwd } = {}) {

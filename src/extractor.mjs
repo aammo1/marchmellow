@@ -27,7 +27,14 @@ export function parseExtractedFacts(raw) {
   }
 }
 
-export function createAutoExtractor({ getApiKey, getModel = () => DEFAULT_EXTRACTOR_MODEL, memory, generateImpl } = {}) {
+export function createAutoExtractor({
+  getApiKey,
+  getModel = () => DEFAULT_EXTRACTOR_MODEL,
+  memory,
+  secondBrain = null,
+  researchFile = 'session-notes.md',
+  generateImpl,
+} = {}) {
   let busy = false;
 
   async function defaultGenerate(prompt) {
@@ -59,6 +66,16 @@ export function createAutoExtractor({ getApiKey, getModel = () => DEFAULT_EXTRAC
         for (const c of candidates) {
           const out = memory.addFact(c.text, { category: c.category, source: 'auto' });
           if (out.saved && !out.updated) saved.push(out.fact);
+        }
+        if (saved.length > 0 && secondBrain && typeof secondBrain.writeResearch === 'function') {
+          const date = new Date().toISOString().slice(0, 10);
+          const bullets = saved.map((f) => `- [${f.category}] ${f.text}`).join('\n');
+          const entry = `### Session Notes (${date})\n${bullets}`;
+          try {
+            secondBrain.writeResearch(researchFile, entry, { append: true });
+          } catch {
+            // Non-fatal: facts are already persisted in memory.json.
+          }
         }
         return { saved };
       } catch {

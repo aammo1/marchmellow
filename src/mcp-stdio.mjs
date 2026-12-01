@@ -44,7 +44,15 @@ function repairArgs(val) {
 /**
  * Lightweight stdio JSON-RPC 2.0 MCP client for Hypruse (native Hyprland computer-use MCP).
  */
-export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', getCommand, args = [], exclude = [], spawnImpl = spawn } = {}) {
+export function createStdioMcpClient({
+  name = 'hypruse',
+  prefix = 'hypruse_',
+  getCommand,
+  args = [],
+  exclude = [],
+  getEnv,
+  spawnImpl = spawn,
+} = {}) {
   const excluded = new Set(exclude);
   let proc = null;
   let nextId = 1;
@@ -52,6 +60,7 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
   let connected = false;
   let lastError = '';
   let cachedTools = [];
+  let connectingPromise = null;
   const pending = new Map();
 
   function rejectAll(err) {
@@ -118,60 +127,78 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
     if (connected && !force && proc && !proc.killed) {
       return { ok: true, count: cachedTools.length, tools: cachedTools.map((t) => t.name) };
     }
-    stop();
-    const cmd = String(getCommand?.() ?? '').trim();
-    if (!cmd) {
-      lastError = `${name} binary not configured.`;
-      return { ok: false, error: lastError };
+    if (!force && connectingPromise) {
+      return connectingPromise;
     }
-    try {
-      const child = spawnImpl(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
-      proc = child;
-      buffer = '';
-      const spawnErr = new Promise((_, reject) => {
-        child.once('error', (err) => reject(err));
-      });
-      child.stdout.on('data', (chunk) => {
-        if (proc !== child) return;
-        buffer += chunk.toString('utf8');
-        let nl;
-        while ((nl = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, nl);
-          buffer = buffer.slice(nl + 1);
-          handleLine(line);
-        }
-      });
-      child.stderr.on('data', () => {});
-      child.on('exit', () => {
-        if (proc !== child) return;
-        proc = null;
-        connected = false;
-        rejectAll(new Error(`${name} exited.`));
-      });
 
-      await Promise.race([
-        sendRpc(
-          'initialize',
-          {
-            protocolVersion: '2025-03-26',
-            capabilities: {},
-            clientInfo: { name: 'marchmellow', version: '0.2.0' },
-          },
-          5_000,
-        ),
-        spawnErr,
-      ]);
-      sendNotification('notifications/initialized', {});
-      const listed = await sendRpc('tools/list', {}, 5_000);
-      cachedTools = (Array.isArray(listed?.tools) ? listed.tools : []).filter((t) => !excluded.has(t.name));
-      connected = true;
-      lastError = '';
-      return { ok: true, count: cachedTools.length, tools: cachedTools.map((t) => t.name) };
-    } catch (err) {
+    const p = (async () => {
       stop();
-      lastError = err?.code === 'ENOENT' ? `${cmd} not installed.` : err?.message || String(err);
-      return { ok: false, error: lastError };
-    }
+      const cmd = String(getCommand?.() ?? '').trim();
+      if (!cmd) {
+        lastError = `${name} binary not configured.`;
+        return { ok: false, error: lastError };
+      }
+      try {
+        const extraEnv = getEnv?.() ?? {};
+        const child = spawnImpl(cmd, args, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...process.env, ...extraEnv },
+        });
+        proc = child;
+        buffer = '';
+        child.stdin?.on('error', () => {});
+        const spawnErr = new Promise((_, reject) => {
+          child.once('error', (err) => reject(err));
+        });
+        spawnErr.catch(() => {});
+        child.stdout.on('data', (chunk) => {
+          if (proc !== child) return;
+          buffer += chunk.toString('utf8');
+          let nl;
+          while ((nl = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, nl);
+            buffer = buffer.slice(nl + 1);
+            handleLine(line);
+          }
+        });
+        child.stderr.on('data', () => {});
+        child.on('exit', () => {
+          if (proc !== child) return;
+          proc = null;
+          connected = false;
+          rejectAll(new Error(`${name} exited.`));
+        });
+
+        await Promise.race([
+          sendRpc(
+            'initialize',
+            {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              clientInfo: { name: 'marchmellow', version: '0.2.0' },
+            },
+            5_000,
+          ),
+          spawnErr,
+        ]);
+        sendNotification('notifications/initialized', {});
+        const listed = await sendRpc('tools/list', {}, 5_000);
+        cachedTools = (Array.isArray(listed?.tools) ? listed.tools : []).filter((t) => !excluded.has(t.name));
+        connected = true;
+        lastError = '';
+        return { ok: true, count: cachedTools.length, tools: cachedTools.map((t) => t.name) };
+      } catch (err) {
+        stop();
+        const isEnoent = err?.code === 'ENOENT';
+        lastError = isEnoent ? `${cmd} not installed.` : err?.message || String(err);
+        return isEnoent ? { ok: false, skipped: true, error: lastError } : { ok: false, error: lastError };
+      } finally {
+        if (connectingPromise === p) connectingPromise = null;
+      }
+    })();
+
+    connectingPromise = p;
+    return p;
   }
 
   async function callTool(toolName, toolArgs = {}) {
@@ -187,9 +214,11 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
       const imageParts = (result?.content ?? [])
         .filter((c) => c?.type === 'image' && c.data)
         .map((c) => ({ data: c.data, mediaType: c.mimeType || 'image/png' }));
+      const textOutput = textParts.join('\n').slice(0, 12_000);
+      const output = textOutput || (imageParts.length > 0 ? '[image]' : JSON.stringify(result ?? {}));
       return {
         ok: !result?.isError,
-        output: textParts.join('\n').slice(0, 12_000) || JSON.stringify(result ?? {}),
+        output,
         ...(imageParts.length ? { images: imageParts } : {}),
       };
     } catch (err) {
@@ -216,9 +245,66 @@ export function createStdioMcpClient({ name = 'hypruse', prefix = 'hypruse_', ge
         name: `${prefix}${t.name}`,
         description: `[${name}] ${t.description || t.name}`,
         jsonSchema: sanitizeSchema(t.inputSchema),
-        slow: true,
+        slow: false,
         run: (toolArgs) => callTool(t.name, toolArgs),
       }));
+    },
+    asPiTools() {
+      return cachedTools.map((t) => ({
+        name: `${prefix}${t.name}`,
+        label: `${name}: ${t.name}`,
+        description: `[${name}] ${t.description || t.name}`,
+        parameters: sanitizeSchema(t.inputSchema),
+        execute: async (_toolCallId, params) => {
+          const res = await callTool(t.name, params ?? {});
+          const content = [];
+          if (res.ok) {
+            if (res.output) content.push({ type: 'text', text: res.output });
+            if (Array.isArray(res.images)) {
+              for (const img of res.images) {
+                content.push({
+                  type: 'image',
+                  data: img.data,
+                  mimeType: img.mediaType || 'image/png',
+                });
+              }
+            }
+            if (content.length === 0) content.push({ type: 'text', text: '' });
+          } else {
+            content.push({
+              type: 'text',
+              text: res.error || res.output || `${name} tool "${t.name}" failed.`,
+            });
+          }
+          return { content, details: res, isError: !res.ok };
+        },
+      }));
+    },
+  };
+}
+
+export function createHypruseClient({
+  getCommand = () => 'hypruse',
+  getBackground = () => false,
+  exclude = [],
+  spawnImpl,
+} = {}) {
+  const client = createStdioMcpClient({
+    name: 'hypruse',
+    prefix: 'hypruse_',
+    getCommand,
+    exclude,
+    getEnv: () => (getBackground?.() ? { HYPRUSE_BACKGROUND: '1' } : {}),
+    ...(spawnImpl ? { spawnImpl } : {}),
+  });
+
+  return {
+    ...client,
+    status() {
+      return {
+        ...client.status(),
+        background: Boolean(getBackground?.()),
+      };
     },
   };
 }

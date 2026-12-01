@@ -309,6 +309,7 @@ export function createMemoryStore({ memoryFile }) {
 
     completeCommitment(idOrText, now = Date.now()) {
       const needle = String(idOrText ?? '').trim().toLowerCase();
+      if (!needle) return { ok: false, error: 'Commitment identifier cannot be empty.' };
       const data = load();
       const c = data.commitments.find(
         (x) => x.status === 'open' && (x.id.toLowerCase() === needle || x.text.toLowerCase().includes(needle)),
@@ -336,6 +337,7 @@ export function createMemoryStore({ memoryFile }) {
 
     deleteCommitment(idOrText) {
       const needle = String(idOrText ?? '').trim().toLowerCase();
+      if (!needle) return { removed: 0 };
       const data = load();
       const kept = data.commitments.filter((c) => c.id.toLowerCase() !== needle && !c.text.toLowerCase().includes(needle));
       const removed = data.commitments.length - kept.length;

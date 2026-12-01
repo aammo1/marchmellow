@@ -14,6 +14,50 @@ const b64 = (x) =>
 
 const val = (x) => (typeof x === 'function' ? x() : x);
 
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const k of Object.keys(value).sort()) {
+      const v = value[k];
+      if (v !== undefined) out[k] = canonicalize(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function canonicalCallKey(name, args = {}) {
+  return `${name}:${JSON.stringify(canonicalize(args ?? {}))}`;
+}
+
+export function createLoopGuard({ maxRepeats = 2, windowMs = 15_000, now = () => Date.now() } = {}) {
+  const recentCalls = new Map();
+  return {
+    check(name, args) {
+      const key = canonicalCallKey(name, args);
+      const ts = now();
+      for (const [k, entry] of recentCalls) {
+        if (ts - entry.lastAt >= windowMs) recentCalls.delete(k);
+      }
+      const prev = recentCalls.get(key);
+      if (!prev || ts - prev.lastAt >= windowMs) {
+        recentCalls.set(key, { count: 1, lastAt: ts });
+        return { allowed: true, count: 1, key };
+      }
+      const count = prev.count + 1;
+      recentCalls.set(key, { count, lastAt: ts });
+      return { allowed: count <= maxRepeats, count, key };
+    },
+    reset() {
+      recentCalls.clear();
+    },
+  };
+}
+
+const DUPLICATE_CALL_ERROR =
+  'Duplicate tool call blocked to prevent a loop. Do NOT call this tool with the same arguments again; use a different tool (e.g. press_key, type_text, see_screen) or answer the user.';
+
 export function createLiveSession({
   emit,
   key,
@@ -32,6 +76,7 @@ export function createLiveSession({
   let heard = '';
   let said = '';
   const runningCalls = new Map();
+  const loopGuard = createLoopGuard();
   const stateObj = { state: 'closed' };
 
   const setState = (s) => {
@@ -46,6 +91,7 @@ export function createLiveSession({
     gen++;
     for (const ac of runningCalls.values()) ac.abort();
     runningCalls.clear();
+    loopGuard.reset();
     try {
       session?.close();
     } catch {}
@@ -73,6 +119,11 @@ export function createLiveSession({
         runningCalls.set(c.id, ac);
         emit({ type: 'tool', id: c.id, name: c.name, args: c.args });
         try {
+          const guard = loopGuard.check(c.name, c.args);
+          if (!guard.allowed) {
+            emit({ type: 'toolEnd', id: c.id, name: c.name, ok: false, error: DUPLICATE_CALL_ERROR });
+            return { id: c.id, name: c.name, response: { ok: false, error: DUPLICATE_CALL_ERROR } };
+          }
           const result = await onToolCall(c.name, c.args, {
             signal: ac.signal,
             pushImage: (data, mediaType = 'image/png') => {
@@ -124,6 +175,7 @@ export function createLiveSession({
       setState('listening');
     }
     if (c.inputTranscription?.text) {
+      loopGuard.reset();
       heard += c.inputTranscription.text;
       emit({ type: 'caption', who: 'user', text: heard, done: false });
     }
@@ -225,6 +277,7 @@ export function createLiveSession({
       if (!session || stopped) return;
       const clean = String(text ?? '').trim();
       if (!clean) return;
+      loopGuard.reset();
       if (typeof session.sendClientContent === 'function') {
         session.sendClientContent({
           turns: [{ role: 'user', parts: [{ text: clean }] }],

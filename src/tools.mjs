@@ -16,6 +16,13 @@ const pickStr = (obj, ...keys) => {
   return any ? any.trim() : '';
 };
 
+const pickExplicitStr = (obj, ...keys) => {
+  for (const k of keys) {
+    if (typeof obj?.[k] === 'string' && obj[k].trim()) return obj[k].trim();
+  }
+  return '';
+};
+
 export function createToolRegistry({ memory, secondBrain, skills, hyprland, browser, hypruse }) {
   const coreTools = [
     // ---------- Automatic Memory (Facts) ----------
@@ -139,19 +146,66 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
         query: z.string().optional(),
         mode: z.enum(['fullscreen', 'maximized']).optional(),
       }).passthrough(),
-      run: (args) => hyprland.fullscreenWindow(pickStr(args, 'query', 'target', 'app', 'title', 'window'), args?.mode),
+      run: (args) => hyprland.fullscreenWindow(pickExplicitStr(args, 'query', 'target', 'app', 'title', 'window'), args?.mode),
     },
     {
       name: 'switch_workspace',
       description: 'Switch Hyprland to a workspace number or name (e.g. "1", "2", "special:marchmellow").',
-      parameters: z.object({ workspace: z.union([z.string(), z.number()]) }),
-      run: ({ workspace }) => hyprland.switchWorkspace(String(workspace)),
+      parameters: z.object({
+        workspace: z.union([z.string(), z.number()]).optional(),
+        target: z.union([z.string(), z.number()]).optional(),
+      }).passthrough(),
+      run: (args) => {
+        const raw = args?.workspace ?? args?.target ?? args?.number ?? args?.id ?? args?.name ?? pickStr(args);
+        return hyprland.switchWorkspace(raw === undefined || raw === null ? '' : String(raw));
+      },
     },
     {
       name: 'open_app_or_url',
-      description: 'Launch any installed app (e.g. "flea", "concat", "chrome", "files", "terminal", "zen"), URL, or folder on Omarchy via Hyprland. Pass {"target": "flea"}.',
+      description: 'Launch any installed app (e.g. "flea", "concat", "chrome", "browseros-neo", "omacalc", "files", "terminal", "zen"), URL, or folder on Omarchy via Hyprland. Pass {"target": "flea"}.',
       parameters: z.object({ target: z.string().optional() }).passthrough(),
       run: (args) => hyprland.openTarget(pickStr(args, 'target', 'app', 'command', 'url', 'name', 'path')),
+    },
+    {
+      name: 'see_screen',
+      description: 'Capture a screenshot of the current Wayland screen so you can see what is displayed on screen.',
+      parameters: z.object({}),
+      slow: true,
+      run: () => hyprland.captureScreen(),
+    },
+    {
+      name: 'type_text',
+      description: 'Type text into the currently focused window (or a specified window) using native Wayland keyboard input (wtype). Optionally press Enter after typing.',
+      parameters: z.object({
+        text: z.string().optional(),
+        window: z.string().optional(),
+        pressEnter: z.boolean().optional(),
+      }).passthrough(),
+      run: (args) =>
+        hyprland.typeText(pickStr(args, 'text', 'content', 'value'), {
+          window: pickExplicitStr(args, 'window', 'app', 'target'),
+          pressEnter: Boolean(args.pressEnter ?? args.enter),
+        }),
+    },
+    {
+      name: 'press_key',
+      description: 'Press a keyboard key or shortcut (e.g. "Return", "Escape", "Tab", "ctrl+c", "ctrl+l", "alt+f4") in the focused or specified window via wtype.',
+      parameters: z.object({
+        key: z.string().optional(),
+        keys: z.union([z.string(), z.array(z.string())]).optional(),
+        modifiers: z.array(z.string()).optional(),
+        window: z.string().optional(),
+      }).passthrough(),
+      run: (args) => {
+        const resolvedKey =
+          Array.isArray(args.keys) && args.keys.length
+            ? args.keys.map((k) => String(k).trim()).filter(Boolean).join('+')
+            : pickStr(args, 'key', 'keys', 'shortcut', 'combo');
+        return hyprland.pressKey(resolvedKey, {
+          modifiers: args.modifiers,
+          window: pickExplicitStr(args, 'window', 'app', 'target'),
+        });
+      },
     },
     {
       name: 'draw_diagram',
@@ -199,6 +253,28 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
 
   return {
     allTools,
+    asPiTools() {
+      const piCoreTools = coreTools.map((t) => ({
+        name: t.name,
+        label: t.name,
+        description: t.description,
+        parameters: toJsonSchema(t),
+        execute: async (_id, params) => {
+          const parsed = t.parameters ? t.parameters.parse(params ?? {}) : (params ?? {});
+          const res = await t.run(parsed, {});
+          return {
+            content: [{ type: 'text', text: typeof res === 'string' ? res : JSON.stringify(res) }],
+            details: res,
+            isError: res?.ok === false,
+          };
+        },
+      }));
+      return [
+        ...piCoreTools,
+        ...(browser?.asPiTools?.() ?? []),
+        ...(hypruse?.asPiTools?.() ?? []),
+      ];
+    },
     declarations() {
       const functionDeclarations = allTools().map((t) => ({
         name: t.name,
@@ -215,6 +291,8 @@ export function createToolRegistry({ memory, secondBrain, skills, hyprland, brow
       const res = await tool.run(parsed, ctx);
       if (res?.images?.length && ctx?.pushImage) {
         for (const img of res.images) ctx.pushImage(img.data, img.mediaType);
+        const { images: _images, ...clean } = res;
+        return clean;
       }
       return res;
     },
@@ -226,12 +304,23 @@ export function buildSystemPrompt({ memory, secondBrain, skills, browser, hyprus
   const hStatus = hypruse?.status?.();
 
   const browserLine = bStatus?.connected
-    ? `BrowserOS Neo is CONNECTED (${bStatus.toolCount} browser_* tools). Use them for all browser tasks: tabs, navigation, DOM snapshots, clicking, reading, and forms.`
-    : 'BrowserOS Neo is currently offline. If asked for browser actions, tell the user to open BrowserOS Neo.';
+    ? `BrowserOS Neo is CONNECTED (${bStatus.toolCount} browser_* tools). Use the real granular BrowserOS Neo tools directly: browser_tabs (e.g. action: "new" with url, or action: "list") to open/list/switch tabs, browser_navigate to navigate a tab to a URL, browser_snapshot to see page elements and their [ref=eN] handles, browser_act to click/type/fill elements by ref, and browser_read to read page text. NEVER invent fake APIs like browser.open() inside browser_run; prefer browser_tabs, browser_navigate, browser_snapshot, and browser_act.`
+    : 'BrowserOS Neo is currently offline. If the user says "make BrowserOS online", "turn on BrowserOS", or "open BrowserOS Neo", ALWAYS call open_app_or_url({"target": "browseros-neo"}) immediately instead of saying "I\'m not able to make BrowserOS Neo online." While BrowserOS Neo is offline, still help the user directly in whatever browser is open using open_app_or_url, focus_window, press_key, type_text, and hypruse_* tools.';
+
+  const webRoutingRule = bStatus?.connected
+    ? 'Web / Browser routing: Because BrowserOS Neo is CONNECTED, use BrowserOS Neo MCP (browser_* tools: DOM snapshot, click, type, read, tabs) for web/DOM automation in BrowserOS Neo. NEVER guess screen coordinates for browser pages.'
+    : 'Web / Browser routing: BrowserOS Neo is offline, so do NOT require browser_* DOM tools. Help the user directly in whatever browser is open (e.g. Zen Browser, Chrome) using open_app_or_url, focus_window, press_key (such as ctrl+l for the address/search bar), type_text (with pressEnter: true when searching/submitting), and hypruse_* tools.';
 
   const hypruseLine = hStatus?.connected
-    ? `Hypruse is CONNECTED (${hStatus.toolCount} hypruse_* tools) for native Hyprland desktop app control, screenshots, and background workspaces.`
-    : '';
+    ? `Hypruse is CONNECTED (${hStatus.toolCount} hypruse_* tools${hStatus.background ? ', background mode ON' : ''}) for native Hyprland desktop app control, screenshots, and background workspaces.`
+    : 'Hypruse is currently offline. You still have native Wayland tools available right now: see_screen (capture screenshot), type_text (type text into the focused or named window), press_key (press keys or shortcuts like Return, Escape, ctrl+c), plus focus_window, close_window, fullscreen_window, switch_workspace, and open_app_or_url.';
+
+  const desktopRoutingRule = hStatus?.background
+    ? "Desktop / Hyprland routing: For desktop/Hyprland tasks, ALWAYS prefer hypruse MCP (ui, marks, click_ui, Hyprland IPC) or safe hyprctl/CLI tools (including type_text, press_key, and see_screen). Hypruse has HYPRUSE_BACKGROUND=1 enabled, so it operates on background workspaces 90–99 without stealing the user's cursor."
+    : 'Desktop / Hyprland routing: For desktop/Hyprland tasks, use hypruse MCP when connected or your native Wayland tools (see_screen, type_text, press_key, focus_window, open_app_or_url, and safe hyprctl/CLI tools).';
+
+  const safetyRule =
+    'Safety rule: All file, shell, and MCP actions pass through src/safety.mjs (_raw/ is strictly read-only, sensitive paths and HANDS_OFF apps are hard-blocked, and risky actions require click-only approval in the HUD).';
 
   const langNote =
     speechLang && speechLang !== 'auto'
@@ -242,9 +331,14 @@ export function buildSystemPrompt({ memory, secondBrain, skills, browser, hyprus
     'You are Marchmellow, a fast, calm, reliable voice assistant running natively on Omarchy Linux (Hyprland).',
     'Speak concisely in plain natural sentences (1–3 sentences). No markdown, bullet lists, or file paths spoken aloud.',
     'Before slow tools (browser, hypruse, or shell), say a short beat like "On it" and report the result clearly when done.',
-    'Use your tools directly instead of explaining how to do things manually. You HAVE draw_diagram to render Mermaid diagrams in the HUD, and open_app_or_url to launch any installed app (including flea, concat, chrome, files, terminal, zen). Always try open_app_or_url before saying you do not know an app.',
+    'Use your tools directly instead of explaining how to do things manually. You HAVE draw_diagram to render Mermaid diagrams in the HUD, see_screen to view the screen, type_text and press_key for native Wayland keyboard input, and open_app_or_url to launch any installed app (including flea, concat, chrome, files, terminal, zen). Always try open_app_or_url before saying you do not know an app.',
+    'When the user asks to type text, search, or press keys in ANY open app (Zen Browser, calculator, editor, etc.), IMMEDIATELY act: call focus_window (if needed), press_key (e.g. ctrl+l for browser address/search bar), and type_text (with pressEnter: true if searching/submitting). Never stall, never ask "is that right?" when the user already told you what to type.',
+    'When the user asks what is on the screen or asks you to look at/see the screen, ALWAYS call see_screen immediately before answering — never say you cannot see the screen.',
     browserLine,
+    webRoutingRule,
     hypruseLine,
+    desktopRoutingRule,
+    safetyRule,
     langNote,
     memory.promptContext(),
     secondBrain.promptContext(),

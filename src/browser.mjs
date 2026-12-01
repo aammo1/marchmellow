@@ -53,6 +53,7 @@ export function createBrowserClient({ getUrl, fetchImpl = globalThis.fetch } = {
   let connected = false;
   let lastError = '';
   let cachedTools = [];
+  let connectingPromise = null;
 
   async function rpc(method, params = {}, { timeoutMs = 30_000 } = {}) {
     const url = getUrl?.();
@@ -86,29 +87,66 @@ export function createBrowserClient({ getUrl, fetchImpl = globalThis.fetch } = {
     }
   }
 
-  async function connect() {
+  async function notify(method, params = {}, { timeoutMs = 2_000 } = {}) {
+    const url = getUrl?.();
+    if (!url) return;
+
+    const headers = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    };
+    if (sessionId) headers['mcp-session-id'] = sessionId;
+
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
-      sessionId = null;
-      await rpc(
-        'initialize',
-        {
-          protocolVersion: '2025-03-26',
-          capabilities: {},
-          clientInfo: { name: 'marchmellow', version: '0.1.0' },
-        },
-        { timeoutMs: 4_000 },
-      );
-      const listed = await rpc('tools/list', {}, { timeoutMs: 4_000 });
-      cachedTools = Array.isArray(listed?.tools) ? listed.tools : [];
-      connected = true;
-      lastError = '';
-      return { ok: true, count: cachedTools.length, tools: cachedTools.map((t) => t.name) };
-    } catch (err) {
-      connected = false;
-      cachedTools = [];
-      lastError = err?.message || String(err);
-      return { ok: false, error: lastError };
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', method, params }),
+        signal: ac.signal,
+      });
+      const sid = res.headers?.get?.('mcp-session-id');
+      if (sid) sessionId = sid;
+      await res.text?.().catch(() => {});
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  async function connect() {
+    if (connectingPromise) return connectingPromise;
+    const p = (async () => {
+      try {
+        sessionId = null;
+        await rpc(
+          'initialize',
+          {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'marchmellow', version: '0.2.0' },
+          },
+          { timeoutMs: 4_000 },
+        );
+        try {
+          await notify('notifications/initialized', {}, { timeoutMs: 2_000 });
+        } catch {}
+        const listed = await rpc('tools/list', {}, { timeoutMs: 4_000 });
+        cachedTools = Array.isArray(listed?.tools) ? listed.tools : [];
+        connected = true;
+        lastError = '';
+        return { ok: true, count: cachedTools.length, tools: cachedTools.map((t) => t.name) };
+      } catch (err) {
+        connected = false;
+        cachedTools = [];
+        lastError = err?.message || String(err);
+        return { ok: false, error: lastError };
+      } finally {
+        if (connectingPromise === p) connectingPromise = null;
+      }
+    })();
+    connectingPromise = p;
+    return p;
   }
 
   async function callTool(name, args = {}) {
@@ -121,24 +159,45 @@ export function createBrowserClient({ getUrl, fetchImpl = globalThis.fetch } = {
         };
       }
     }
+    let result;
     try {
-      const result = await rpc('tools/call', { name, arguments: args }, { timeoutMs: 32_000 });
-      const textParts = (result?.content ?? [])
-        .filter((c) => c?.type === 'text' && c.text)
-        .map((c) => c.text);
-      const imageParts = (result?.content ?? [])
-        .filter((c) => c?.type === 'image' && c.data)
-        .map((c) => ({ data: c.data, mediaType: c.mimeType || 'image/png' }));
-      return {
-        ok: !result?.isError,
-        output: textParts.join('\n').slice(0, 12_000) || JSON.stringify(result ?? {}),
-        ...(imageParts.length ? { images: imageParts } : {}),
-      };
+      result = await rpc('tools/call', { name, arguments: args }, { timeoutMs: 32_000 });
     } catch (err) {
-      connected = false;
-      lastError = err?.message || String(err);
-      return { ok: false, error: lastError };
+      const msg = err?.message || String(err);
+      if (/HTTP 404|Session not found/i.test(msg)) {
+        connected = false;
+        sessionId = null;
+        const reconnected = await connect();
+        if (!reconnected.ok) {
+          lastError = reconnected.error || msg;
+          return { ok: false, error: lastError };
+        }
+        try {
+          result = await rpc('tools/call', { name, arguments: args }, { timeoutMs: 32_000 });
+        } catch (retryErr) {
+          connected = false;
+          lastError = retryErr?.message || String(retryErr);
+          return { ok: false, error: lastError };
+        }
+      } else {
+        connected = false;
+        lastError = msg;
+        return { ok: false, error: lastError };
+      }
     }
+    const textParts = (result?.content ?? [])
+      .filter((c) => c?.type === 'text' && c.text)
+      .map((c) => c.text);
+    const imageParts = (result?.content ?? [])
+      .filter((c) => c?.type === 'image' && c.data)
+      .map((c) => ({ data: c.data, mediaType: c.mimeType || 'image/png' }));
+    const textOutput = textParts.join('\n').slice(0, 12_000);
+    const output = textOutput || (imageParts.length > 0 ? '[image]' : JSON.stringify(result ?? {}));
+    return {
+      ok: !result?.isError,
+      output,
+      ...(imageParts.length ? { images: imageParts } : {}),
+    };
   }
 
   return {
@@ -159,8 +218,40 @@ export function createBrowserClient({ getUrl, fetchImpl = globalThis.fetch } = {
         name: `browser_${t.name}`,
         description: `[BrowserOS Neo] ${t.description || t.name}`,
         jsonSchema: sanitizeSchema(t.inputSchema),
-        slow: true,
+        slow: false,
         run: (args) => callTool(t.name, args),
+      }));
+    },
+    /** Expose discovered BrowserOS Neo tools as Pi SDK ToolDefinition objects. */
+    asPiTools() {
+      return cachedTools.map((t) => ({
+        name: `browser_${t.name}`,
+        label: `BrowserOS Neo: ${t.name}`,
+        description: `[BrowserOS Neo] ${t.description || t.name}`,
+        parameters: sanitizeSchema(t.inputSchema),
+        execute: async (_toolCallId, params) => {
+          const res = await callTool(t.name, params ?? {});
+          const content = [];
+          if (res.ok) {
+            if (res.output) content.push({ type: 'text', text: res.output });
+            if (Array.isArray(res.images)) {
+              for (const img of res.images) {
+                content.push({
+                  type: 'image',
+                  data: img.data,
+                  mimeType: img.mediaType || 'image/png',
+                });
+              }
+            }
+            if (content.length === 0) content.push({ type: 'text', text: '' });
+          } else {
+            content.push({
+              type: 'text',
+              text: res.error || res.output || `BrowserOS Neo tool "${t.name}" failed.`,
+            });
+          }
+          return { content, details: res, isError: !res.ok };
+        },
       }));
     },
   };
